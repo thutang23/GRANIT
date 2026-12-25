@@ -2,8 +2,25 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 
 namespace cudadem {
+constexpr int64_t no_output_step = std::numeric_limits<int64_t>::max();
+inline int64_t next_requested_output_step(const int64_t* steps, int count, int64_t completed) {
+    if (count <= 0) return no_output_step;
+    const auto next = std::upper_bound(steps, steps + count, completed);
+    return next == steps + count ? no_output_step : *next;
+}
+inline bool requested_output_step(const int64_t* steps, int count, int64_t completed) {
+    return count > 0 && std::binary_search(steps, steps + count, completed);
+}
+// Never open a RESPA macro over a requested closed integration step.
+inline int cap_steps_at_output(int capacity, int64_t current, int64_t next) {
+    if (next == no_output_step || next <= current) return capacity;
+    return static_cast<int>(std::min<int64_t>(capacity, next - current));
+}
+
 
 // Preserve the configured fixed timestep except for the last step before a
 // finite time limit. The shortened step makes force sampling and the stored

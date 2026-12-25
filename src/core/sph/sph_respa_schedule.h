@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include "src/core/constant/time_step_schedule.h"
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -33,6 +34,14 @@ inline SphMacroStep plan_sph_macro(double time, double cfl_dt, int count,
     if (!(dt > 0.0) || time + dt == time)
         throw std::runtime_error("SPH macro timestep cannot advance time");
     return {count, dt, end, span};
+}
+// Keep the CFL-planned inner dt; close the outer kicks at the requested step.
+inline SphMacroStep cap_sph_macro_at_output_step(SphMacroStep plan, double time,
+                                               int64_t current, int64_t next) {
+    const int count = cap_steps_at_output(plan.count, current, next);
+    if (count == plan.count) return plan;
+    const double span = count * plan.dt;
+    return {count, plan.dt, time + span, span};
 }
 inline double next_sph_output_time(double time, double origin, double interval) {
     if (!(interval > 0.0)) return std::numeric_limits<double>::infinity();

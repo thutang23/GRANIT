@@ -664,6 +664,7 @@ private:
     // Loop timing/output state (promoted from run() locals for run_dem_step access)
     std::chrono::high_resolution_clock::time_point wall_start_;
     double next_output_time_;
+    int64_t next_output_step_ = no_output_step;
     int32_t next_output_schedule_index_;
     int64_t steps_since_output_;
     FinalOutputTracker final_output_tracker_;
@@ -1235,7 +1236,9 @@ public:
         int count = nominal_k;
         count = std::min(count, steps_until_time(config_.time.stop_time));
 
-        if (config_.io.output_schedule_count > 0 || config_.time.output_step > 0.0) {
+        if (config_.io.output_step_schedule_count > 0) {
+            count = cap_steps_at_output(count, state_.current_step, next_output_step_);
+        } else if (config_.io.output_schedule_count > 0 || config_.time.output_step > 0.0) {
             count = std::min(count, steps_until_time(next_output_time_));
         }
         if (config_.io.checkpoint_enabled && config_.io.checkpoint_interval > 0) {
@@ -1264,15 +1267,19 @@ public:
                       << ", Hill/Jacobi=" << d.hill_jacobi_invariant << std::endl;
         }
 
-        if ((config_.io.output_schedule_count > 0 || config_.time.output_step > 0.0) &&
-            state_.current_time + 1.0e-12 * std::max(1.0, std::fabs(state_.current_time))
-                >= next_output_time_) {
+        if (config_.io.output_step_schedule_count > 0 ?
+            state_.current_step == next_output_step_ :
+            ((config_.io.output_schedule_count > 0 || config_.time.output_step > 0.0) &&
+             state_.current_time + 1.0e-12 * std::max(1.0, std::fabs(state_.current_time)) >= next_output_time_)) {
             adaptive_depth_io_.append_adaptive_fmm_depth_diagnostics();
             const bool adaptive_fatal = append_adaptive_yorp_diagnostic();
             if (save_output()) final_output_tracker_.mark_written(state_.current_step);
             save_bonded_wall_state();
             save_clump_state();
-            if (config_.io.output_schedule_count > 0) {
+            if (config_.io.output_step_schedule_count > 0) {
+                next_output_step_ = next_requested_output_step(config_.io.output_schedule_steps,
+                    config_.io.output_step_schedule_count, state_.current_step);
+            } else if (config_.io.output_schedule_count > 0) {
                 while (next_output_schedule_index_ < config_.io.output_schedule_count && state_.current_time >= config_.io.output_schedule_times[next_output_schedule_index_]) ++next_output_schedule_index_;
                 next_output_time_ = next_output_schedule_index_ < config_.io.output_schedule_count ? config_.io.output_schedule_times[next_output_schedule_index_] : std::numeric_limits<double>::infinity();
             } else { do { next_output_time_ += config_.time.output_step; } while (state_.current_time >= next_output_time_); }
@@ -1346,7 +1353,11 @@ public:
         // resumed run must close RESPA at the same future output boundaries
         // as an uninterrupted run; shifting the grid to checkpoint_time +
         // output_step would otherwise change the slow-force schedule.
-        if (config_.io.output_schedule_count > 0) {
+        if (config_.io.output_step_schedule_count > 0) {
+            next_output_step_ = next_requested_output_step(config_.io.output_schedule_steps,
+                config_.io.output_step_schedule_count, state_.current_step);
+            next_output_time_ = std::numeric_limits<double>::infinity();
+        } else if (config_.io.output_schedule_count > 0) {
             next_output_schedule_index_=0;
             while(next_output_schedule_index_<config_.io.output_schedule_count && config_.io.output_schedule_times[next_output_schedule_index_] <= state_.current_time + 1.e-12) ++next_output_schedule_index_;
             next_output_time_=next_output_schedule_index_<config_.io.output_schedule_count ? config_.io.output_schedule_times[next_output_schedule_index_] : std::numeric_limits<double>::infinity();
@@ -1390,7 +1401,8 @@ public:
         }
 
         // Initial output must include the bootstrapped slow force when RESPA is active.
-        if (config_.io.output_initial_state &&
+        if ((config_.io.output_initial_state || (!resumed && requested_output_step(
+                config_.io.output_schedule_steps, config_.io.output_step_schedule_count, state_.current_step))) &&
             final_output_tracker_.needs_output(state_.current_step)) {
             if (save_output()) final_output_tracker_.mark_written(state_.current_step);
             record_scalar_receipt(/*force=*/true);
@@ -1451,11 +1463,11 @@ public:
         if (final_output_tracker_.needs_output(state_.current_step)) {
             adaptive_depth_io_.append_adaptive_fmm_depth_diagnostics();
             adaptive_fatal = append_adaptive_yorp_diagnostic();
-            if (save_output()) {
-                final_output_tracker_.mark_written(state_.current_step);
+            if (config_.io.output_step_schedule_count == 0) {
+                if (save_output()) final_output_tracker_.mark_written(state_.current_step);
+                save_bonded_wall_state();
+                save_clump_state();
             }
-            save_bonded_wall_state();
-            save_clump_state();
         }
         if (adaptive_fatal) {
             throw std::runtime_error("Adaptive YORP encountered invalid metrics at the final output boundary");

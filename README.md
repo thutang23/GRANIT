@@ -99,6 +99,27 @@ simulation:
   time: {start: 0.0, stop: 1.0, output_step: 0.1, dt: 1.0e-6}
 ```
 
+For snapshots at **specified integration step numbers** instead of a time
+interval, use `io.output.steps` in single- and multi-GPU DEM/SPH:
+
+```yaml
+io:
+  output:
+    steps: [100, 500, 1200]
+```
+
+A nonempty list replaces `simulation.time.output_step`; values are absolute
+completed integration step indices (integers, nonnegative, strictly increasing,
+at most 1024). Set `steps: [0, 100]` to include the initial state. Omit `steps`
+or supply `[]` to keep the existing output mode; do not combine a nonempty
+list with `io.output.times`. No fractional timestep is imposed to hit a
+specified step index. RESPA closes its outer update at a requested step so that
+positions, velocities and force state are synchronized, keeping the planned
+inner step size. SPH may subsequently resample its adaptive CFL timestep.
+On restart, already completed indices are skipped. `initial_state: true`
+independently requests an initial snapshot; checkpoint settings are unchanged.
+In this explicit step mode an unrequested terminal frame is not added.
+
 `dt` selects the integration step; values above the computed contact or orbital
 limit are rejected. SPH retains adaptive timesteps bounded by
 `sph_parameters.dt_min` and `dt_max`, also in seconds. See the

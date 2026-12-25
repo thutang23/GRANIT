@@ -39,6 +39,7 @@ constexpr int MAX_PATH_LENGTH = 256;
 constexpr int MAX_WALLS = 8;
 constexpr int MAX_ACCEL_FIELDS = 4;
 constexpr int MAX_OUTPUT_FIELDS = 16;
+constexpr int MAX_OUTPUT_STEPS = 1024;
 
 // -----------------------------------------------------------------------------
 // Enumerations for type-safe configuration
@@ -787,6 +788,8 @@ struct IOConfig {
     int32_t scalar_interval;      // closed-step scalar receipt cadence; 0 disables
     int32_t output_schedule_count; // exact physical-time boundaries; 0 uses output_step
     double output_schedule_times[16];
+    int32_t output_step_schedule_count;
+    int64_t output_schedule_steps[MAX_OUTPUT_STEPS];
     int32_t timing_warmup_steps;
     int32_t timing_measure_steps;
     char timing_receipt_path[MAX_PATH_LENGTH];
@@ -795,13 +798,14 @@ struct IOConfig {
         : validate_input_types(true), checkpoint_enabled(true), checkpoint_force_fresh(false),
           checkpoint_interval(1000), checkpoint_rebootstrap_forces(false), dump_contacts(false),
           output_gravity_force(false), output_initial_state(false),
-          scalar_interval(0), output_schedule_count(0), timing_warmup_steps(0), timing_measure_steps(0) {
+          scalar_interval(0), output_schedule_count(0), output_step_schedule_count(0), timing_warmup_steps(0), timing_measure_steps(0) {
         input_particle_path[0] = '\0';
         output_directory[0] = '\0';
         checkpoint_path[0] = '\0';
         checkpoint_resume_from[0] = '\0';
         timing_receipt_path[0] = '\0';
         for (double& value : output_schedule_times) value = 0.0;
+        for (int64_t& value : output_schedule_steps) value = 0;
     }
 };
 
