@@ -1739,7 +1739,12 @@ public:
 
             int block_size = config_.gpu.block_size;
             double dt = dt_;
-            double sph_next_output = next_sph_output_time(my_state.local_state.current_time, config_.time.start_time, config_.time.output_step);
+            const bool step_outputs = config_.io.output_step_schedule_count > 0;
+            const auto next_requested_step = [&]() { return next_requested_output_step(
+                config_.io.output_schedule_steps, config_.io.output_step_schedule_count, my_state.local_state.current_step); };
+            int64_t next_output_step = next_requested_step();
+            double sph_next_output = step_outputs ? std::numeric_limits<double>::infinity() :
+                next_sph_output_time(my_state.local_state.current_time, config_.time.start_time, config_.time.output_step);
             int respa_inner_remaining = 0;
             int respa_macro_inner_count = 0;
             double respa_macro_span = 0.0;
@@ -2213,8 +2218,10 @@ public:
                                 sph_next_output);
                             if (config_.sph.stage_count > 0)
                                 event = std::min(event, sph_current_stage(config_, my_state.local_state.current_time).end_time);
-                            const auto plan = plan_sph_macro(my_state.local_state.current_time, dt_,
+                            auto plan = plan_sph_macro(my_state.local_state.current_time, dt_,
                                 respa_k, event, config_.acceleration.gravity_macro_dt);
+                            if (step_outputs) plan = cap_sph_macro_at_output_step(plan,
+                                my_state.local_state.current_time, my_state.local_state.current_step, next_output_step);
                             respa_shared_inner_count_ = plan.count;
                             respa_shared_macro_span_ = plan.span;
                             sph_shared_macro_end_ = plan.end_time;
@@ -2235,7 +2242,9 @@ public:
                             std::max(1, static_cast<int>(std::ceil(
                                 (config_.time.stop_time -
                                  my_state.local_state.current_time) / dt - 1e-12))));
-                        if (config_.time.output_step > 0.0) {
+                        if (step_outputs) {
+                            planned = cap_steps_at_output(planned, my_state.local_state.current_step, next_output_step);
+                        } else if (config_.time.output_step > 0.0) {
                             const double q = std::floor(
                                 my_state.local_state.current_time /
                                 config_.time.output_step + 1.0e-12);
@@ -3404,14 +3413,17 @@ public:
                 // =============================================================
                 // Stage rebootstrap must not overwrite the previous closed-step
                 // output with newly initialized stage histories at the same time.
-                if ((initial_bootstrap_step && config_.io.output_initial_state) ||
+                if ((initial_bootstrap_step && (config_.io.output_initial_state || (!resumed_ &&
+                    requested_output_step(config_.io.output_schedule_steps, config_.io.output_step_schedule_count,
+                                          my_state.local_state.current_step)))) ||
                     (!force_bootstrap_step && (!respa_enabled || respa_macro_closing) &&
-                    config_.time.output_step > 0.0 &&
+                    (step_outputs ? my_state.local_state.current_step == next_output_step :
+                    (config_.time.output_step > 0.0 &&
                     (sph_mode_ ? my_state.local_state.current_time >= sph_next_output :
                     static_cast<int64_t>(my_state.local_state.current_time /
                     config_.time.output_step) >
                     static_cast<int64_t>((my_state.local_state.current_time - dt) /
-                    config_.time.output_step)))) {
+                    config_.time.output_step)))))) {
 
                     // The gather below runs in one host thread and switches
                     // across devices.  Complete each device's step before any
@@ -3436,9 +3448,11 @@ public:
                     #pragma omp barrier
                     // Restore device context after save_output may have changed it
                     CUDA_CHECK(cudaSetDevice(gpu_id));
-                    if (sph_mode_ && !initial_bootstrap_step)
-                        sph_next_output = next_sph_output_time(my_state.local_state.current_time,
+                    if (!initial_bootstrap_step) {
+                        if (step_outputs) next_output_step = next_requested_step();
+                        else if (sph_mode_) sph_next_output = next_sph_output_time(my_state.local_state.current_time,
                             config_.time.start_time, config_.time.output_step);
+                    }
                 }
 
                 // =============================================================
@@ -3915,7 +3929,7 @@ public:
                       << " time=" << gpu_states_[0].local_state.current_time << std::endl;
             return;
         }
-        if (last_output_step_ != gpu_states_[0].local_state.current_step)
+        if (config_.io.output_step_schedule_count == 0 && last_output_step_ != gpu_states_[0].local_state.current_step)
             save_output();
         write_distributed_fmm_diagnostics();
 

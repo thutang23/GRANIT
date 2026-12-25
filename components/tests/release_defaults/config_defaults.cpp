@@ -92,6 +92,25 @@ int main(int argc, char** argv) {
             rejects(timestep, "SPH uses sph_parameters.dt_min and sph_parameters.dt_max");
         }
         root["accelerations"]["self_gravity"]["enabled"] = true;
+        for (const auto* physics : {"dem", "sph"}) {
+            auto schedule = base();
+            schedule["simulation"]["physics"] = physics;
+            schedule["io"]["output"]["steps"] = YAML::Load("[0, 1, 5, 100, 1200]");
+            const auto explicit_config = parse(schedule);
+            check(explicit_config.io.output_step_schedule_count == 5 &&
+                  explicit_config.io.output_schedule_steps[0] == 0 &&
+                  explicit_config.io.output_schedule_steps[4] == 1200,
+                  "explicit output step numbers parsed");
+            schedule["io"]["output"]["steps"] = YAML::Load("[]");
+            check(parse(schedule).io.output_step_schedule_count == 0, "empty steps preserves interval mode");
+            for (const auto* bad : {"[1, 1]", "[2, 1]", "[-1]"}) {
+                schedule["io"]["output"]["steps"] = YAML::Load(bad);
+                rejects(schedule, "io.output.steps must be nonnegative");
+            }
+            schedule["io"]["output"]["steps"] = YAML::Load("[1]");
+            schedule["io"]["output"]["times"] = YAML::Load("[0]");
+            rejects(schedule, "mutually exclusive");
+        }
         auto gravity = YAML::Clone(root);
         config = parse(root);
         check(config.acceleration.gravity_method == SelfGravityMethod::BFFMM &&

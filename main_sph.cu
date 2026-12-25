@@ -900,7 +900,8 @@ public:
         h_smoothing_length_.resize(num_particles);
         h_flag_.assign(num_particles, 0);  // V3 core flag — zeros for pure SPH, set once, never modified
 
-        if (config_.io.output_initial_state) {
+        if (config_.io.output_initial_state || (!resumed_ && requested_output_step(
+                config_.io.output_schedule_steps, config_.io.output_step_schedule_count, state_.current_step))) {
             save_output();
             record_sph_scalar_receipt(/*force=*/true);
         }
@@ -1149,7 +1150,11 @@ public:
         std::cout << "Running in PURE SPH mode" << std::endl;
 
         auto wall_start = std::chrono::high_resolution_clock::now();
-        double next_output_time = next_sph_output_time(state_.current_time, config_.time.start_time, config_.time.output_step);
+        const bool step_outputs = config_.io.output_step_schedule_count > 0;
+        double next_output_time = step_outputs ? std::numeric_limits<double>::infinity() :
+            next_sph_output_time(state_.current_time, config_.time.start_time, config_.time.output_step);
+        int64_t next_output_step = next_requested_output_step(config_.io.output_schedule_steps,
+            config_.io.output_step_schedule_count, state_.current_step);
         int64_t steps_since_output = 0;
 
         int32_t num_particles = state_.particles.num_particles;
@@ -1189,6 +1194,8 @@ public:
                     sph_macro_ = plan_sph_macro(state_.current_time, last_sph_timestep_.dt,
                         config_.acceleration.gravity_update_rate, event,
                         config_.acceleration.gravity_macro_dt);
+                    if (step_outputs) sph_macro_ = cap_sph_macro_at_output_step(
+                        sph_macro_, state_.current_time, state_.current_step, next_output_step);
                     state_.dt = sph_macro_.dt;
                     sph_inner_remaining_ = sph_macro_.count;
                     record_macro();
@@ -1403,13 +1410,16 @@ public:
             // -----------------------------------------------------------------
             // Output and Visualization (common to both modes)
             // -----------------------------------------------------------------
-            if (sph_inner_remaining_ == 0 && !cooperative_stop_requested() && state_.current_time >= next_output_time) {
+            if (sph_inner_remaining_ == 0 && !cooperative_stop_requested() && (step_outputs ? state_.current_step == next_output_step :
+                state_.current_time >= next_output_time)) {
                 nvtxRangePushA("Output Data");
                 save_output();
                 record_sph_scalar_receipt(/*force=*/true);
                 nvtxRangePop();
 
-                next_output_time = next_sph_output_time(state_.current_time, config_.time.start_time, config_.time.output_step);
+                if (step_outputs) next_output_step = next_requested_output_step(config_.io.output_schedule_steps,
+                    config_.io.output_step_schedule_count, state_.current_step);
+                else next_output_time = next_sph_output_time(state_.current_time, config_.time.start_time, config_.time.output_step);
 
                 // Show progress
                 auto now = std::chrono::high_resolution_clock::now();

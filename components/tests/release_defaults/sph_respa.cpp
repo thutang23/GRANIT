@@ -20,6 +20,18 @@ int main() {
     require(duration.count==4 && duration.dt==.025 && duration.end_time==.1);
     require(next_sph_output_time(.3,0.,.1) > .3);
     require(next_sph_output_time(.15,.05,.1)==.25);
+    const int64_t frames[] = {0, 1, 5, 8, 20};
+    require(requested_output_step(frames, 5, 0));
+    require(next_requested_output_step(frames, 5, 5) == 8);
+    require(next_requested_output_step(frames, 5, 6) == 8);
+    require(next_requested_output_step(frames, 5, 20) == no_output_step);
+    require(cap_steps_at_output(4, 6, 8) == 2);
+    require(cap_steps_at_output(4, 8, no_output_step) == 4);
+    auto step_mac = cap_sph_macro_at_output_step(plan_sph_macro(0., .1, 4, 1.), 0., 0, 1);
+    require(step_mac.count == 1 && step_mac.dt == .1 && step_mac.span == .1 && step_mac.end_time == .1);
+    auto span_mac = plan_sph_macro(0., .03, 2, 1., .1);
+    auto shortened = cap_sph_macro_at_output_step(span_mac, 0., 0, 1);
+    require(shortened.count == 1 && shortened.dt == span_mac.dt && shortened.span == span_mac.dt);
     bool rejected=false;
     try { plan_sph_macro(1.,0.,2,2.); } catch (...) { rejected=true; }
     require(rejected);

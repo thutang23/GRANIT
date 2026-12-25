@@ -1168,7 +1168,7 @@ SimConfig parse_yaml(const std::string& yaml_path) {
         }
         if (auto out = io["output"]) {
             detail::require_keys(out, "io.output",
-                {"directory", "initial_state", "scalar_interval", "times", "timing", "timing_receipt_path", "fields"});
+                {"directory", "initial_state", "scalar_interval", "times", "steps", "timing", "timing_receipt_path", "fields"});
             if (out["directory"]) {
                 detail::safe_strcpy(config.io.output_directory, out["directory"].as<std::string>());
             }
@@ -1181,6 +1181,14 @@ SimConfig parse_yaml(const std::string& yaml_path) {
                 if (!times.IsSequence() || times.size() > 16) throw std::runtime_error("io.output.times must be a sequence of at most 16 values");
                 config.io.output_schedule_count = static_cast<int32_t>(times.size());
                 for (size_t i=0;i<times.size();++i) config.io.output_schedule_times[i]=times[i].as<double>();
+            }
+            if (out["steps"]) {
+                const auto steps = out["steps"];
+                if (!steps.IsSequence() || steps.size() > MAX_OUTPUT_STEPS)
+                    throw std::runtime_error("io.output.steps must be a sequence of at most 1024 step numbers");
+                config.io.output_step_schedule_count = static_cast<int32_t>(steps.size());
+                for (size_t i=0;i<steps.size();++i)
+                    config.io.output_schedule_steps[i] = steps[i].as<int64_t>();
             }
             if (out["timing"]) { const auto timing=out["timing"]; if(timing["warmup_steps"]) config.io.timing_warmup_steps=timing["warmup_steps"].as<int32_t>(); if(timing["measure_steps"]) config.io.timing_measure_steps=timing["measure_steps"].as<int32_t>(); }
             if (out["timing_receipt_path"])
@@ -1884,6 +1892,16 @@ SimConfig parse_yaml(const std::string& yaml_path) {
         throw std::runtime_error("io.output.scalar_interval must be >= 0");
     }
     if (config.io.output_schedule_count < 0 || config.io.output_schedule_count > 16 || config.io.timing_warmup_steps < 0 || config.io.timing_measure_steps < 0) throw std::runtime_error("invalid output schedule or timing window");
+    if (config.io.output_step_schedule_count < 0 || config.io.output_step_schedule_count > MAX_OUTPUT_STEPS)
+        throw std::runtime_error("invalid output step schedule");
+    if (config.io.output_step_schedule_count > 0 && config.io.output_schedule_count > 0)
+        throw std::runtime_error("io.output.steps and io.output.times are mutually exclusive");
+    for (int32_t i=0;i<config.io.output_step_schedule_count;++i) {
+        const int64_t step = config.io.output_schedule_steps[i];
+        if (step < 0 || step == std::numeric_limits<int64_t>::max() ||
+            (i && step <= config.io.output_schedule_steps[i-1]))
+            throw std::runtime_error("io.output.steps must be nonnegative, strictly increasing step numbers");
+    }
     for (int32_t i=0;i<config.io.output_schedule_count;++i) {
         const double value=config.io.output_schedule_times[i];
         if (!std::isfinite(value) || value < config.time.start_time || value > config.time.stop_time || (i && !(value>config.io.output_schedule_times[i-1]))) throw std::runtime_error("io.output.times must be finite, strictly increasing, and within simulation time");
